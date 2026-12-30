@@ -15,6 +15,7 @@ local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
+
 local S = {
 	theme = "Liquid Glass", gameName = "br0kennn hub", island = true, realClock = true,
 	stretch = false, stretchAmount = 0.75, view = "3rd",
@@ -2963,6 +2964,155 @@ do
 		end)
 	end)()
 
+	;(function() -- auto place pallet (FTAP building)
+		S.autoPallet = false
+		local palBody = module(pages.Others, "Auto place pallet", "autoPallet")
+		palBody.Parent.Name = "FTAP"
+
+		local function palletTool()
+			local names = { "Pallet", "Wood Pallet", "Plank" }
+			for _, container in ipairs({ char, player:FindFirstChildOfClass("Backpack") }) do
+				if container then
+					for _, name in ipairs(names) do
+						local tool = container:FindFirstChild(name)
+						if tool and tool:IsA("Tool") then return tool end
+					end
+				end
+			end
+		end
+
+		local function place()
+			if not alive() then return end
+			local tool = palletTool()
+			if not tool then notify("No pallet tool found"); return end
+			if tool.Parent ~= char then hum:EquipTool(tool) end
+			task.wait() -- let it finish equipping before it's used
+			tool:Activate()
+		end
+
+		local id = "autoPallet"
+		actions[id] = function()
+			S[id] = not S[id]
+			for _, f in ipairs(refreshers) do f() end
+			notify("Auto place pallet" .. (S[id] and "  ON" or "  OFF"))
+		end
+
+		button(palBody, "Place one now", place)
+		button(palBody, "Pick keybind above, hold it down to spam-place", function() end)
+
+		UserInputService.InputBegan:Connect(function(i)
+			if i.UserInputType ~= Enum.UserInputType.Keyboard or UserInputService:GetFocusedTextBox() then return end
+			if binds[id] == i.KeyCode and S.autoPallet then
+				task.spawn(function()
+					while S.autoPallet and UserInputService:IsKeyDown(i.KeyCode) do
+						place()
+						task.wait(0.3)
+					end
+				end)
+			end
+		end)
+	end)()
+
+	;(function() -- 3008: items ESP and auto bring
+		S.itemEsp, S.itemBring, S.itemNames, S.itemRange = false, false, "item, box, key, battery, medkit", 60
+		C.itemEsp = rgb(255, 210, 60)
+
+		local function item3008(title, id)
+			local bodyFrame = module(pages.Others, title, id)
+			bodyFrame.Parent.Name = "3008"
+			return bodyFrame
+		end
+		local m9 = item3008("Item ESP", "itemEsp")
+		color(m9, "ESP color", "itemEsp")
+		local m10 = item3008("Auto bring items", "itemBring")
+		slider(m10, "Pickup range", "itemRange", 10, 200, 5)
+		local namesBox2 = textbox(m10, "Item names", "name1, name2", S.itemNames,
+			function(v) S.itemNames = v end)
+		table.insert(refreshers, function() namesBox2.Text = S.itemNames end)
+
+		local function matchesName(o)
+			local name = string.lower(o.Name)
+			for word in string.gmatch(string.lower(S.itemNames), "[^,]+") do
+				word = string.match(word, "^%s*(.-)%s*$")
+				if word ~= "" and string.find(name, word, 1, true) then return true end
+			end
+			return false
+		end
+
+		-- a pickup is usually a loose part or small model with a ProximityPrompt or ClickDetector
+		local function isPickup(o)
+			if o:IsA("BasePart") and not o.Anchored and matchesName(o) then return true end
+			if (o:IsA("Model") or o:IsA("Tool")) and matchesName(o)
+				and (o:FindFirstChildOfClass("ProximityPrompt", true) or o:FindFirstChildOfClass("ClickDetector", true)
+					or o:FindFirstChildWhichIsA("BasePart")) then
+				return true
+			end
+			return false
+		end
+		local function anchorOf(o)
+			return o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true))
+		end
+
+		local items, lastScan = {}, 0
+		local marks = {}
+		local function removeMark(o)
+			local m11 = marks[o]
+			if m11 then m11:Destroy(); marks[o] = nil end
+		end
+
+		RunService.RenderStepped:Connect(function()
+			local active = S.itemEsp or S.itemBring
+			if active and os.clock() - lastScan > 1 then
+				lastScan = os.clock()
+				items = {}
+				for _, o in ipairs(workspace:GetDescendants()) do
+					if o:IsA("BasePart") or o:IsA("Model") or o:IsA("Tool") then
+						if isPickup(o) and not o:FindFirstAncestorOfClass("Tool") then table.insert(items, o) end
+					end
+				end
+			end
+			local cam = workspace.CurrentCamera
+			for o in pairs(marks) do
+				local still = false
+				for _, item in ipairs(items) do if item == o then still = true; break end end
+				if not (still and o.Parent) then removeMark(o) end
+			end
+			if S.itemEsp then
+				for _, o in ipairs(items) do
+					if o.Parent then
+						local part = anchorOf(o)
+						if part then
+							local h3 = marks[o]
+							if not h3 then
+								h3 = new("Highlight", { FillTransparency = 0.5,
+									DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, fxFolder)
+								marks[o] = h3
+							end
+							h3.Adornee = o
+							h3.FillColor, h3.OutlineColor = fx(C.itemEsp), fx(C.itemEsp)
+						end
+					end
+				end
+			else
+				for o in pairs(marks) do removeMark(o) end
+			end
+		end)
+
+		task.spawn(function()
+			while gui.Parent do
+				task.wait(0.4)
+				if not (S.itemBring and alive()) then continue end
+				for _, o in ipairs(items) do
+					local part = o.Parent and anchorOf(o)
+					if part and not part.Anchored and (part.Position - hrp.Position).Magnitude <= S.itemRange then
+						part.CFrame = CFrame.new(hrp.Position + hrp.CFrame.LookVector * 2)
+						part.AssemblyLinearVelocity = Vector3.zero
+					end
+				end
+			end
+		end)
+	end)()
+
 	-- small tabs at the top of Others
 	local bar_ = row(pages.Others)
 	bar_.LayoutOrder = 0
@@ -2971,14 +3121,15 @@ do
 		for _, card in ipairs(pages.Others:GetChildren()) do
 			if card:IsA("Frame") and card ~= bar_ then
 				local group = card.Name == "MM2" and "MM2" or card.Name == "BAB" and "Build A Boat"
-					or card.Name == "Shaders" and "Shaders" or card.Name == "FTAP" and "FTAP" or "General"
+					or card.Name == "Shaders" and "Shaders" or card.Name == "FTAP" and "FTAP"
+					or card.Name == "3008" and "3008" or "General"
 				card.Visible = group == name
 			end
 		end
 		for n, b in pairs(tabs) do b.BackgroundTransparency = n == name and 0.45 or 0.9 end
 	end
-	for i, name in ipairs({ "General", "MM2", "Build A Boat", "FTAP", "Shaders" }) do
-		local b = new("TextButton", { Position = UDim2.new((i - 1) / 5, 3, 0, 3), Size = UDim2.new(1 / 5, -6, 1, -6),
+	for i, name in ipairs({ "General", "MM2", "Build A Boat", "FTAP", "3008", "Shaders" }) do
+		local b = new("TextButton", { Position = UDim2.new((i - 1) / 6, 3, 0, 3), Size = UDim2.new(1 / 6, -6, 1, -6),
 			Text = name, Font = Enum.Font.GothamBold, TextSize = 13, BorderSizePixel = 0 }, bar_)
 		corner(b, 7)
 		paint(b, "BackgroundColor3", "accent")
