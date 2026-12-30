@@ -15,8 +15,6 @@ local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
-
----------------------------------------------------------------- SETTINGS
 local S = {
 	theme = "Liquid Glass", gameName = "br0kennn hub", island = true, realClock = true,
 	stretch = false, stretchAmount = 0.75, view = "3rd",
@@ -754,7 +752,7 @@ end
 RunService:BindToRenderStep("VisualsRestore", Enum.RenderPriority.First.Value, function()
 	if realCFrame then workspace.CurrentCamera.CFrame = realCFrame; realCFrame = nil end
 end)
-RunService:BindToRenderStep("VisualsCamera", Enum.RenderPriority.Camera.Value + 11, function()
+RunService:BindToRenderStep("VisualsCamera", Enum.RenderPriority.Last.Value + 10, function()
 	local cam = workspace.CurrentCamera
 	if S.view ~= "2nd" and not S.stretch then return end
 	realCFrame = cam.CFrame
@@ -1333,7 +1331,7 @@ Players.PlayerRemoving:Connect(function(plr)
 	if boxes[plr] then boxes[plr].box:Destroy(); boxes[plr] = nil end
 end)
 
-RunService:BindToRenderStep("BrokennnEsp", Enum.RenderPriority.Camera.Value + 12, function()
+RunService:BindToRenderStep("BrokennnEsp", Enum.RenderPriority.Last.Value + 11, function()
 	local cam = workspace.CurrentCamera
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= player then
@@ -1611,7 +1609,7 @@ do
 		return nil
 	end
 
-	RunService:BindToRenderStep("BrokennnTargetEsp", Enum.RenderPriority.Camera.Value + 14, function(dt)
+	RunService:BindToRenderStep("BrokennnTargetEsp", Enum.RenderPriority.Last.Value + 12, function(dt)
 		used = 0
 		if S.targetEsp then
 			local cam = workspace.CurrentCamera
@@ -2821,6 +2819,150 @@ do
 		end)
 	end)()
 
+	;(function() -- Fling Things and People: throw power and prop recolor
+		local function card(title, id, run)
+			local bodyFrame = module(pages.Others, title, id, run)
+			bodyFrame.Parent.Name = "FTAP"
+			return bodyFrame
+		end
+
+		S.ftapThrow, S.throwPower, S.throwUp, S.throwSpin, S.throwTime, S.throwAny = false, 500, 0, 0, 0.3, false
+		local t7 = card("Super throw", "ftapThrow")
+		local powerBox
+		powerBox = textbox(t7, "Power (type any)", "any number", tostring(S.throwPower), function(v)
+			local n = tonumber(v)
+			if n then S.throwPower = math.clamp(n, 0, 100000) end
+			powerBox.Text = tostring(S.throwPower)
+		end)
+		table.insert(refreshers, function() powerBox.Text = tostring(S.throwPower) end)
+		slider(t7, "Extra up force", "throwUp", -500, 1000, 10)
+		slider(t7, "Spin", "throwSpin", 0, 200, 5)
+		slider(t7, "Push time (s)", "throwTime", 0.05, 2, 0.05)
+		option(t7, "Boost every release (phone)", "throwAny")
+
+		-- the game makes a "GrabParts" model while you hold something
+		local function heldPart(grab)
+			local grabPart = grab:WaitForChild("GrabPart", 1)
+			local weld = grabPart and grabPart:FindFirstChildOfClass("WeldConstraint")
+			return weld and weld.Part1
+		end
+		local holding, lastRight = nil, 0
+		UserInputService.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton2 then lastRight = os.clock() end
+		end)
+
+		local function throw(part)
+			if not (part and part.Parent) or part.Anchored then return end
+			local direction = workspace.CurrentCamera.CFrame.LookVector
+			local velocity = direction * S.throwPower + Vector3.new(0, S.throwUp, 0)
+			local began, connection = os.clock(), nil
+			connection = RunService.Heartbeat:Connect(function()
+				if not part.Parent or os.clock() - began > S.throwTime then connection:Disconnect(); return end
+				part.AssemblyLinearVelocity = velocity
+				if S.throwSpin > 0 then part.AssemblyAngularVelocity = Vector3.one * S.throwSpin end
+			end)
+		end
+
+		workspace.ChildAdded:Connect(function(o)
+			if o.Name ~= "GrabParts" then return end
+			local part = heldPart(o)
+			holding = part
+			o.AncestryChanged:Connect(function()
+				if o.Parent then return end
+				holding = nil
+				local right = os.clock() - lastRight < 0.4
+					or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+				if S.ftapThrow and (right or S.throwAny) then task.defer(throw, part) end
+			end)
+		end)
+
+		S.ftapColor, S.propMaterial, S.propRainbow = false, "Neon", false
+		C.prop = rgb(255, 60, 200)
+		local t8 = card("Recolor held props", "ftapColor")
+		choice(t8, "Material", "propMaterial", { "Neon", "ForceField", "Glass", "Metal", "SmoothPlastic" })
+		color(t8, "Prop color", "prop")
+		option(t8, "RGB props", "propRainbow")
+
+		-- group, not just the one part: a picked-up chair has several parts
+		local function groupOf(part)
+			local model = part:FindFirstAncestorOfClass("Model")
+			return (model and model ~= workspace) and model:GetDescendants() or { part }
+		end
+
+		local current, painted = nil, {} -- painted: part -> original look, only for the held group
+
+		local function restore()
+			for part, old in pairs(painted) do
+				if part.Parent then
+					part.Color, part.Material = old[1], old[2]
+					if old[3] then part.TextureID = old[3] end
+				end
+			end
+			painted, current = {}, nil
+		end
+
+		local function paintHeld(part)
+			local model = part:FindFirstAncestorOfClass("Model")
+			if model and model:FindFirstChildOfClass("Humanoid") then return end -- never players
+			painted = {}
+			for _, o in ipairs(groupOf(part)) do
+				if o:IsA("BasePart") and o.Transparency < 1 then
+					painted[o] = { o.Color, o.Material, o:IsA("MeshPart") and o.TextureID or nil }
+				end
+			end
+			current = part
+		end
+
+		RunService.Heartbeat:Connect(function()
+			if holding ~= current then
+				if next(painted) then restore() end -- dropped: back to normal right away
+				if S.ftapColor and holding then paintHeld(holding) end
+			end
+			if S.ftapColor and current then
+				local col = (S.propRainbow or S.rainbow) and rainbow() or C.prop
+				for part in pairs(painted) do
+					if part.Parent then
+						part.Color, part.Material = col, Enum.Material[S.propMaterial]
+						if part:IsA("MeshPart") then part.TextureID = "" end
+					end
+				end
+			elseif not S.ftapColor and next(painted) then
+				restore()
+			end
+		end)
+	end)()
+
+	;(function() -- super punch
+		S.punch, S.punchPower = false, 60
+		local pBody = module(pages.Others, "Super punch", "punch")
+		pBody.Parent.Name = "FTAP"
+		local powerBox2
+		powerBox2 = textbox(pBody, "Power (1 - 1000)", "1 to 1000", tostring(S.punchPower), function(v)
+			local n = tonumber(v)
+			if n then S.punchPower = math.clamp(n, 1, 1000) end
+			powerBox2.Text = tostring(S.punchPower)
+		end)
+		table.insert(refreshers, function() powerBox2.Text = tostring(S.punchPower) end)
+		slider(pBody, "Power", "punchPower", 1, 1000, 1)
+
+		-- fling whoever is right in front of you, scaled by Power
+		UserInputService.InputBegan:Connect(function(i, processed)
+			if not (S.punch and not isOpen and not processed and alive()) then return end
+			if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.KeyCode ~= Enum.KeyCode.ButtonR2 then return end
+			local cam = workspace.CurrentCamera
+			local ray = cam:ViewportPointToRay(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+			local hit = castIgnoringSelf(ray.Origin, ray.Direction * 10)
+			local part = hit and hit.Instance
+			if not part then return end
+			local victim = part
+			if not victim.Anchored then
+				local direction = (part.Position - hrp.Position).Unit
+				victim.AssemblyLinearVelocity = direction * S.punchPower * 10 + Vector3.new(0, S.punchPower * 3, 0)
+				victim.AssemblyAngularVelocity = Vector3.one * S.punchPower * 5
+			end
+		end)
+	end)()
+
 	-- small tabs at the top of Others
 	local bar_ = row(pages.Others)
 	bar_.LayoutOrder = 0
@@ -2829,14 +2971,14 @@ do
 		for _, card in ipairs(pages.Others:GetChildren()) do
 			if card:IsA("Frame") and card ~= bar_ then
 				local group = card.Name == "MM2" and "MM2" or card.Name == "BAB" and "Build A Boat"
-					or card.Name == "Shaders" and "Shaders" or "General"
+					or card.Name == "Shaders" and "Shaders" or card.Name == "FTAP" and "FTAP" or "General"
 				card.Visible = group == name
 			end
 		end
 		for n, b in pairs(tabs) do b.BackgroundTransparency = n == name and 0.45 or 0.9 end
 	end
-	for i, name in ipairs({ "General", "MM2", "Build A Boat", "Shaders" }) do
-		local b = new("TextButton", { Position = UDim2.new((i - 1) / 4, 3, 0, 3), Size = UDim2.new(1 / 4, -6, 1, -6),
+	for i, name in ipairs({ "General", "MM2", "Build A Boat", "FTAP", "Shaders" }) do
+		local b = new("TextButton", { Position = UDim2.new((i - 1) / 5, 3, 0, 3), Size = UDim2.new(1 / 5, -6, 1, -6),
 			Text = name, Font = Enum.Font.GothamBold, TextSize = 13, BorderSizePixel = 0 }, bar_)
 		corner(b, 7)
 		paint(b, "BackgroundColor3", "accent")
