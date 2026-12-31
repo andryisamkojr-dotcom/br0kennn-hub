@@ -15,7 +15,6 @@ local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
-
 local S = {
 	theme = "Liquid Glass", gameName = "br0kennn hub", island = true, realClock = true,
 	stretch = false, stretchAmount = 0.75, view = "3rd",
@@ -3014,7 +3013,7 @@ do
 	end)()
 
 	;(function() -- 3008: items ESP and auto bring
-		S.itemEsp, S.itemBring, S.itemNames, S.itemRange = false, false, "item, box, key, battery, medkit", 60
+		S.itemEsp, S.itemBring, S.itemNames, S.itemRange = false, false, "", 60
 		C.itemEsp = rgb(255, 210, 60)
 
 		local function item3008(title, id)
@@ -3026,88 +3025,95 @@ do
 		color(m9, "ESP color", "itemEsp")
 		local m10 = item3008("Auto bring items", "itemBring")
 		slider(m10, "Pickup range", "itemRange", 10, 200, 5)
-		local namesBox2 = textbox(m10, "Item names", "name1, name2", S.itemNames,
-			function(v) S.itemNames = v end)
+		local rescan -- forward declared: assigned below, used by the textbox callback
+		local namesBox2 = textbox(m10, "Item names (comma separated, exact or partial)", "e.g. medkit, key, battery",
+			S.itemNames, function(v) S.itemNames = v; rescan() end)
 		table.insert(refreshers, function() namesBox2.Text = S.itemNames end)
 
-		local function matchesName(o)
-			local name = string.lower(o.Name)
+		local words = {}
+		local function rebuildWords()
+			table.clear(words)
 			for word in string.gmatch(string.lower(S.itemNames), "[^,]+") do
 				word = string.match(word, "^%s*(.-)%s*$")
-				if word ~= "" and string.find(name, word, 1, true) then return true end
+				if word ~= "" then table.insert(words, word) end
+			end
+		end
+		rebuildWords()
+
+		local function matchesName(name)
+			if #words == 0 then return false end -- nothing typed: track nothing, so there's no lag
+			name = string.lower(name)
+			for _, word in ipairs(words) do
+				if string.find(name, word, 1, true) then return true end
 			end
 			return false
 		end
 
-		-- a pickup is usually a loose part or small model with a ProximityPrompt or ClickDetector
-		local function isPickup(o)
-			if o:IsA("BasePart") and not o.Anchored and matchesName(o) then return true end
-			if (o:IsA("Model") or o:IsA("Tool")) and matchesName(o)
-				and (o:FindFirstChildOfClass("ProximityPrompt", true) or o:FindFirstChildOfClass("ClickDetector", true)
-					or o:FindFirstChildWhichIsA("BasePart")) then
-				return true
+		-- tracked by events, never a full workspace scan: only parts whose name you typed
+		local items, marks = {}, {}
+		local function untrack(o)
+			items[o] = nil
+			local h3 = marks[o]
+			if h3 then h3:Destroy(); marks[o] = nil end
+		end
+		local function track(o)
+			if o:IsA("BasePart") and not o.Anchored and not o:IsDescendantOf(fxFolder)
+				and not o:FindFirstAncestorOfClass("Tool") and matchesName(o.Name) then
+				items[o] = true
+				o.AncestryChanged:Connect(function() if not o:IsDescendantOf(workspace) then untrack(o) end end)
 			end
-			return false
 		end
-		local function anchorOf(o)
-			return o:IsA("BasePart") and o or (o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true))
-		end
-
-		local items, lastScan = {}, 0
-		local marks = {}
-		local function removeMark(o)
-			local m11 = marks[o]
-			if m11 then m11:Destroy(); marks[o] = nil end
-		end
-
-		RunService.RenderStepped:Connect(function()
-			local active = S.itemEsp or S.itemBring
-			if active and os.clock() - lastScan > 1 then
-				lastScan = os.clock()
-				items = {}
+		rescan = function()
+			for o in pairs(items) do untrack(o) end
+			rebuildWords()
+			if #words > 0 then
 				for _, o in ipairs(workspace:GetDescendants()) do
-					if o:IsA("BasePart") or o:IsA("Model") or o:IsA("Tool") then
-						if isPickup(o) and not o:FindFirstAncestorOfClass("Tool") then table.insert(items, o) end
-					end
+					if o:IsA("BasePart") then track(o) end
 				end
 			end
-			local cam = workspace.CurrentCamera
-			for o in pairs(marks) do
-				local still = false
-				for _, item in ipairs(items) do if item == o then still = true; break end end
-				if not (still and o.Parent) then removeMark(o) end
+		end
+		workspace.DescendantAdded:Connect(track)
+
+		RunService.Heartbeat:Connect(function()
+			if not S.itemEsp then
+				for o in pairs(marks) do o:Destroy() end
+				table.clear(marks)
+				return
 			end
-			if S.itemEsp then
-				for _, o in ipairs(items) do
-					if o.Parent then
-						local part = anchorOf(o)
-						if part then
-							local h3 = marks[o]
-							if not h3 then
-								h3 = new("Highlight", { FillTransparency = 0.5,
-									DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, fxFolder)
-								marks[o] = h3
-							end
-							h3.Adornee = o
-							h3.FillColor, h3.OutlineColor = fx(C.itemEsp), fx(C.itemEsp)
-						end
+			for o in pairs(items) do
+				if o.Parent then
+					local h3 = marks[o]
+					if not h3 then
+						h3 = new("Highlight", { FillTransparency = 0.5,
+							DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, fxFolder)
+						marks[o] = h3
 					end
+					h3.Adornee, h3.FillColor, h3.OutlineColor = o, fx(C.itemEsp), fx(C.itemEsp)
+				else
+					untrack(o)
 				end
-			else
-				for o in pairs(marks) do removeMark(o) end
 			end
 		end)
 
 		task.spawn(function()
 			while gui.Parent do
-				task.wait(0.4)
+				task.wait(0.5)
 				if not (S.itemBring and alive()) then continue end
-				for _, o in ipairs(items) do
-					local part = o.Parent and anchorOf(o)
-					if part and not part.Anchored and (part.Position - hrp.Position).Magnitude <= S.itemRange then
-						part.CFrame = CFrame.new(hrp.Position + hrp.CFrame.LookVector * 2)
-						part.AssemblyLinearVelocity = Vector3.zero
+				local closest, count = nil, 0
+				for o in pairs(items) do
+					if o.Parent then
+						count += 1
+						if (o.Position - hrp.Position).Magnitude <= S.itemRange then
+							if not closest or (o.Position - hrp.Position).Magnitude < (closest.Position - hrp.Position).Magnitude then
+								closest = o
+							end
+						end
 					end
+				end
+				-- bring one at a time, so a crowd of items doesn't all fight for the same spot
+				if closest then
+					closest.CFrame = CFrame.new(hrp.Position + hrp.CFrame.LookVector * 2)
+					closest.AssemblyLinearVelocity = Vector3.zero
 				end
 			end
 		end)
