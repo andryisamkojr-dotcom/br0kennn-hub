@@ -15,7 +15,7 @@ local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
--
+
 local S = {
 	theme = "Liquid Glass", gameName = "br0kennn hub", island = true, realClock = true,
 	stretch = false, stretchAmount = 0.75, view = "3rd",
