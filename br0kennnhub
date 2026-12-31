@@ -2965,7 +2965,7 @@ do
 	end)()
 
 	;(function() -- auto place pallet / furniture (FTAP building)
-		S.palletNames = "pallet, plank, wood, table, chair, shelf, bed, furniture"
+		S.palletNames = "pallet"
 		local palBody = module(pages.Others, "Auto place pallet", "autoPallet", function()
 			-- the keybind (and this click) places one; nothing to toggle on or off
 		end)
@@ -3007,7 +3007,11 @@ do
 	end)()
 
 	;(function() -- 3008: items ESP and auto bring
-		S.itemEsp, S.itemBring, S.itemNames, S.itemRange = false, false, "", 60
+		-- a broad default covering 3008's pickups and its IKEA-style furniture; edit freely
+		local DEFAULT_3008 = "key, battery, flashlight, radio, keycard, medkit, firstaid, box, crate, pallet, "
+			.. "chair, table, shelf, bed, sofa, couch, lamp, wardrobe, drawer, cabinet, cupboard, rug, mirror, "
+			.. "desk, stool, bookcase, nightstand, dresser, bench, ottoman"
+		S.itemEsp, S.itemBring, S.itemNames, S.itemRange = false, false, DEFAULT_3008, 60
 		C.itemEsp = rgb(255, 210, 60)
 
 		local function item3008(title, id)
@@ -3016,13 +3020,19 @@ do
 			return bodyFrame
 		end
 		local m9 = item3008("Item ESP", "itemEsp")
+		local itemCountLabel = label(m9, "Items found: 0", 1)
 		color(m9, "ESP color", "itemEsp")
 		local m10 = item3008("Auto bring items", "itemBring")
 		slider(m10, "Pickup range", "itemRange", 10, 200, 5)
 		local rescan -- forward declared: assigned below, used by the textbox callback
-		local namesBox2 = textbox(m10, "Item names (comma separated, exact or partial)", "e.g. medkit, key, battery",
-			S.itemNames, function(v) S.itemNames = v; rescan() end)
+		local namesBox2 = textbox(m10, "Item / furniture names (comma separated, edit freely)",
+			"e.g. medkit, key, chair", S.itemNames, function(v) S.itemNames = v; rescan() end)
 		table.insert(refreshers, function() namesBox2.Text = S.itemNames end)
+		button(m10, "Reset to default 3008 list", function()
+			S.itemNames = DEFAULT_3008
+			namesBox2.Text = DEFAULT_3008
+			rescan()
+		end)
 
 		local words = {}
 		local function rebuildWords()
@@ -3106,6 +3116,18 @@ do
 				else
 					untrack(o)
 				end
+			end
+		end)
+
+		-- a live count, so you can see what's being tracked without turning ESP on
+		task.spawn(function()
+			while gui.Parent do
+				task.wait(0.5)
+				local count = 0
+				for o in pairs(items) do
+					if o.Parent then count += 1 end
+				end
+				itemCountLabel.Text = "Items found: " .. count
 			end
 		end)
 
