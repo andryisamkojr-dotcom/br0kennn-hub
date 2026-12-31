@@ -3004,6 +3004,68 @@ do
 		actions.autoPallet = place
 
 		button(palBody, "Place one now", place)
+
+		-- bring world pallets (dropped / already placed ones) straight to you
+		S.palletBring, S.palletRange = false, 60
+		local bringBody = module(pages.Others, "Bring pallet to me", "palletBring")
+		bringBody.Parent.Name = "FTAP"
+		slider(bringBody, "Range", "palletRange", 10, 300, 5)
+
+		local pallets = {}
+		local function untrackPallet(o) pallets[o] = nil end
+		local function trackPallet(o)
+			if pallets[o] or o:IsDescendantOf(fxFolder) or o:FindFirstAncestorOfClass("Tool") then return end
+			local isModel = o:IsA("Model") and not o:FindFirstChildOfClass("Humanoid")
+			if (o:IsA("BasePart") or isModel) and matchesPallet(o.Name) then
+				pallets[o] = true
+				o.AncestryChanged:Connect(function() if not o:IsDescendantOf(workspace) then untrackPallet(o) end end)
+			end
+		end
+		for _, o in ipairs(workspace:GetDescendants()) do
+			if o:IsA("BasePart") or o:IsA("Model") then trackPallet(o) end
+		end
+		workspace.DescendantAdded:Connect(trackPallet)
+
+		local function pivotOf(o)
+			if o:IsA("Model") then
+				local primary = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true)
+				return primary and primary.Position
+			end
+			return o.Position
+		end
+		local function movablePallet(o)
+			if o:IsA("BasePart") then return not o.Anchored end
+			for _, p in ipairs(o:GetDescendants()) do
+				if p:IsA("BasePart") and not p.Anchored then return true end
+			end
+			return false
+		end
+
+		task.spawn(function()
+			while gui.Parent do
+				task.wait(0.4)
+				if not (S.palletBring and alive()) then continue end
+				local closest, closestDistance = nil, math.huge
+				for o in pairs(pallets) do
+					if o.Parent and movablePallet(o) then
+						local pos = pivotOf(o)
+						local d = pos and (pos - hrp.Position).Magnitude
+						if d and d <= S.palletRange and d < closestDistance then
+							closest, closestDistance = o, d
+						end
+					end
+				end
+				if closest then
+					local goal = CFrame.new(hrp.Position + hrp.CFrame.LookVector * 4)
+					if closest:IsA("Model") then
+						closest:PivotTo(goal)
+					else
+						closest.CFrame = goal
+						closest.AssemblyLinearVelocity = Vector3.zero
+					end
+				end
+			end
+		end)
 	end)()
 
 	;(function() -- 3008: items ESP and auto bring
