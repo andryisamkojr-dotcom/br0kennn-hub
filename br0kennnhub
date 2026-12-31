@@ -15,6 +15,7 @@ local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
+-
 local S = {
 	theme = "Liquid Glass", gameName = "br0kennn hub", island = true, realClock = true,
 	stretch = false, stretchAmount = 0.75, view = "3rd",
@@ -2963,53 +2964,46 @@ do
 		end)
 	end)()
 
-	;(function() -- auto place pallet (FTAP building)
-		S.autoPallet = false
-		local palBody = module(pages.Others, "Auto place pallet", "autoPallet")
+	;(function() -- auto place pallet / furniture (FTAP building)
+		S.palletNames = "pallet, plank, wood, table, chair, shelf, bed, furniture"
+		local palBody = module(pages.Others, "Auto place pallet", "autoPallet", function()
+			-- the keybind (and this click) places one; nothing to toggle on or off
+		end)
 		palBody.Parent.Name = "FTAP"
+		local namesBox3 = textbox(palBody, "Tool names (comma separated)", "e.g. pallet, table",
+			S.palletNames, function(v) S.palletNames = v end)
+		table.insert(refreshers, function() namesBox3.Text = S.palletNames end)
+
+		local function matchesPallet(name)
+			name = string.lower(name)
+			for word in string.gmatch(string.lower(S.palletNames), "[^,]+") do
+				word = string.match(word, "^%s*(.-)%s*$")
+				if word ~= "" and string.find(name, word, 1, true) then return true end
+			end
+			return false
+		end
 
 		local function palletTool()
-			local names = { "Pallet", "Wood Pallet", "Plank" }
 			for _, container in ipairs({ char, player:FindFirstChildOfClass("Backpack") }) do
 				if container then
-					for _, name in ipairs(names) do
-						local tool = container:FindFirstChild(name)
-						if tool and tool:IsA("Tool") then return tool end
+					for _, tool in ipairs(container:GetChildren()) do
+						if tool:IsA("Tool") and matchesPallet(tool.Name) then return tool end
 					end
 				end
 			end
 		end
 
 		local function place()
-			if not alive() then return end
+			if not alive() then notify("You have nothing equippable right now"); return end
 			local tool = palletTool()
-			if not tool then notify("No pallet tool found"); return end
+			if not tool then notify("No matching tool found - check Tool names"); return end
 			if tool.Parent ~= char then hum:EquipTool(tool) end
 			task.wait() -- let it finish equipping before it's used
 			tool:Activate()
 		end
-
-		local id = "autoPallet"
-		actions[id] = function()
-			S[id] = not S[id]
-			for _, f in ipairs(refreshers) do f() end
-			notify("Auto place pallet" .. (S[id] and "  ON" or "  OFF"))
-		end
+		actions.autoPallet = place
 
 		button(palBody, "Place one now", place)
-		button(palBody, "Pick keybind above, hold it down to spam-place", function() end)
-
-		UserInputService.InputBegan:Connect(function(i)
-			if i.UserInputType ~= Enum.UserInputType.Keyboard or UserInputService:GetFocusedTextBox() then return end
-			if binds[id] == i.KeyCode and S.autoPallet then
-				task.spawn(function()
-					while S.autoPallet and UserInputService:IsKeyDown(i.KeyCode) do
-						place()
-						task.wait(0.3)
-					end
-				end)
-			end
-		end)
 	end)()
 
 	;(function() -- 3008: items ESP and auto bring
@@ -3049,16 +3043,35 @@ do
 			return false
 		end
 
-		-- tracked by events, never a full workspace scan: only parts whose name you typed
+		-- tracked by events, never a full workspace scan: parts AND whole furniture models you typed
 		local items, marks = {}, {}
+
+		-- where to put the highlight / where it sits, whether it's one part or a whole piece of furniture
+		local function anchorPos(o)
+			if o:IsA("Model") then
+				local primary = o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart", true)
+				return primary and primary.Position
+			end
+			return o.Position
+		end
+		-- true only if it can actually be moved: has at least one unanchored part
+		local function movable(o)
+			if o:IsA("BasePart") then return not o.Anchored end
+			for _, p in ipairs(o:GetDescendants()) do
+				if p:IsA("BasePart") and not p.Anchored then return true end
+			end
+			return false
+		end
+
 		local function untrack(o)
 			items[o] = nil
 			local h3 = marks[o]
 			if h3 then h3:Destroy(); marks[o] = nil end
 		end
 		local function track(o)
-			if o:IsA("BasePart") and not o.Anchored and not o:IsDescendantOf(fxFolder)
-				and not o:FindFirstAncestorOfClass("Tool") and matchesName(o.Name) then
+			if items[o] or o:IsDescendantOf(fxFolder) or o:FindFirstAncestorOfClass("Tool") then return end
+			local isModel = o:IsA("Model") and not o:FindFirstChildOfClass("Humanoid")
+			if (o:IsA("BasePart") or isModel) and matchesName(o.Name) and movable(o) then
 				items[o] = true
 				o.AncestryChanged:Connect(function() if not o:IsDescendantOf(workspace) then untrack(o) end end)
 			end
@@ -3068,7 +3081,7 @@ do
 			rebuildWords()
 			if #words > 0 then
 				for _, o in ipairs(workspace:GetDescendants()) do
-					if o:IsA("BasePart") then track(o) end
+					if o:IsA("BasePart") or o:IsA("Model") then track(o) end
 				end
 			end
 		end
@@ -3099,21 +3112,25 @@ do
 			while gui.Parent do
 				task.wait(0.5)
 				if not (S.itemBring and alive()) then continue end
-				local closest, count = nil, 0
+				local closest, closestDistance = nil, math.huge
 				for o in pairs(items) do
 					if o.Parent then
-						count += 1
-						if (o.Position - hrp.Position).Magnitude <= S.itemRange then
-							if not closest or (o.Position - hrp.Position).Magnitude < (closest.Position - hrp.Position).Magnitude then
-								closest = o
-							end
+						local pos = anchorPos(o)
+						local d = pos and (pos - hrp.Position).Magnitude
+						if d and d <= S.itemRange and d < closestDistance then
+							closest, closestDistance = o, d
 						end
 					end
 				end
 				-- bring one at a time, so a crowd of items doesn't all fight for the same spot
 				if closest then
-					closest.CFrame = CFrame.new(hrp.Position + hrp.CFrame.LookVector * 2)
-					closest.AssemblyLinearVelocity = Vector3.zero
+					local goal = CFrame.new(hrp.Position + hrp.CFrame.LookVector * 4)
+					if closest:IsA("Model") then
+						closest:PivotTo(goal) -- keeps the furniture's shape together
+					else
+						closest.CFrame = goal
+						closest.AssemblyLinearVelocity = Vector3.zero
+					end
 				end
 			end
 		end)
