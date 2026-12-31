@@ -3069,9 +3069,10 @@ do
 			if h3 then h3:Destroy(); marks[o] = nil end
 		end
 		local function track(o)
+			-- ESP should show furniture even while it's anchored; only bringing needs it movable
 			if items[o] or o:IsDescendantOf(fxFolder) or o:FindFirstAncestorOfClass("Tool") then return end
 			local isModel = o:IsA("Model") and not o:FindFirstChildOfClass("Humanoid")
-			if (o:IsA("BasePart") or isModel) and matchesName(o.Name) and movable(o) then
+			if (o:IsA("BasePart") or isModel) and matchesName(o.Name) then
 				items[o] = true
 				o.AncestryChanged:Connect(function() if not o:IsDescendantOf(workspace) then untrack(o) end end)
 			end
@@ -3114,7 +3115,7 @@ do
 				if not (S.itemBring and alive()) then continue end
 				local closest, closestDistance = nil, math.huge
 				for o in pairs(items) do
-					if o.Parent then
+					if o.Parent and movable(o) then
 						local pos = anchorPos(o)
 						local d = pos and (pos - hrp.Position).Magnitude
 						if d and d <= S.itemRange and d < closestDistance then
